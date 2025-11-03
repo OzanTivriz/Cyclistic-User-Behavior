@@ -1,0 +1,315 @@
+---
+title: "Analysis of Cyclistic User Behavior"
+author: "Ozan Tivriz"
+date: "2025-10-21"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+This is an analysis of user behavior at Cyclistic, a bicycle rental
+company, aimed at understanding the usage differences between annual
+members and casual users.
+
+## Importing Data
+
+First and most, we load the libiraries that we will use. Tidyverse is
+general analysis package, confli  cted helps us escape conflictions and
+scales for readable grafic scales.
+```{r, echo=FALSE, message=FALSE, warning=FALSE, results='hide'}
+knitr::opts_knit$set(root.dir = "C:/Users/Ozan Tivriz/Desktop/data")
+knitr::opts_chunk$set(echo = TRUE)
+Sys.setlocale("LC_TIME", "English_United States") 
+```
+
+```{r library, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(conflicted)
+library(scales)
+
+conflict_prefer("filter","dplyr")
+conflict_prefer("lag","dplyr")
+```
+
+We have two separated data from 2019 and 2020.
+
+```{r data, message=FALSE, warning=FALSE}
+q1_2019 <- read.csv("Cyclistic/Divvy_Trips_2019_Q1.csv")
+q1_2020 <- read.csv("Cyclistic/Divvy_Trips_2020_Q1.csv")
+```
+
+Lets check the column names
+```{r }
+colnames(q1_2019)
+colnames(q1_2020)
+```
+
+Column names are different because data is stored in different years. We
+make sure it matches before merging.
+
+```{r q1_2019_naming, message=FALSE, warning=FALSE}
+q1_2019 <- rename(q1_2019
+                   ,ride_id = trip_id
+                   ,rideable_type = bikeid
+                   ,started_at = start_time
+                   ,ended_at = end_time
+                   ,start_station_name = from_station_name
+                   ,start_station_id = from_station_id
+                   ,end_station_name = to_station_name
+                   ,end_station_id = to_station_id
+                   ,member_casual = usertype)
+```
+
+Also checking data types before merging otherwise it fails.
+
+```{r}
+
+str(q1_2019)
+str(q1_2020)
+```
+
+To merge, we need to match ride_id and rideable_type to same data type
+
+```{r, message=FALSE}
+q1_2019 <- mutate(q1_2019, ride_id = as.character(ride_id)
+                  ,rideable_type = as.character(rideable_type))
+```
+
+Next step is merging.
+
+```{r, message=FALSE}
+all_trips <- bind_rows(q1_2019, q1_2020)
+```
+
+We drop the columns that are unnecessary for the analysis. We dropped
+the tripduration column because data from q1_2020 did not had one. We
+can calculate it later.
+
+```{r, message=FALSE}
+all_trips <- all_trips %>%
+  select(-c(start_lat, start_lng, end_lat, end_lng, birthyear, gender, "tripduration"))
+
+```
+
+
+## Cleaning Data
+
+Now we have merged the data, lets clean it up.
+
+We can include separated date variables into the data frame for future
+analysis.
+
+```{r}
+colnames(all_trips)
+```
+
+We see that started_at and ended_at has data type "chr"
+
+```{r}
+str(all_trips)
+```
+
+Also we see there is 4 types of membership instead of 2.
+
+```{r}
+n_distinct(all_trips$member_casual)
+```
+
+We can confirm that member_casual column has 4 different inputs.
+
+```{r}
+table(all_trips$member_casual)
+```
+
+Lets clean user types by only 2 variables:"Member" and "Casual".
+
+```{r, message=FALSE}
+all_trips <- all_trips %>%
+  mutate(member_casual = recode(member_casual
+                                ,"Subscriber" = "member"
+                                ,"Customer" = "casual")) %>% 
+  mutate(member_casual = recode(member_casual,
+                                "member" = "Member",
+                                "casual" = "Casual"))
+```
+
+Confirming if the data is fixed.
+
+```{r}
+table(all_trips$member_casual)
+```
+
+Converting the date columns from chr to date type and also creating new
+date columns.
+
+```{r, message=FALSE}
+all_trips$started_at <- ymd_hms(all_trips$started_at, tz = "UTC")
+all_trips$ended_at <- ymd_hms(all_trips$ended_at, tz = "UTC")
+all_trips$month <- format(as.Date(all_trips$started_at), "%m")
+all_trips$day <- format(as.Date(all_trips$started_at), "%d")
+all_trips$year <- format(as.Date(all_trips$started_at), "%Y")
+all_trips$time <- as.POSIXct(format(all_trips$started_at, "%H:%M"), format="%H:%M")
+all_trips$day_of_week <- format(as.Date(all_trips$started_at), "%A")
+```
+
+
+Creating a column for trip duration as minute
+
+```{r, message=FALSE}
+all_trips$trip_duration_min <- round(as.numeric(difftime(
+  all_trips$ended_at,
+  all_trips$started_at,
+  units = "mins")), 2)
+```
+
+If we check trip duration, we see that some of them has negative value
+which is impossible.
+
+```{r}
+min(all_trips$trip_duration_min)
+```
+
+We remove and create a new dataframe since data is being removed.For the order of the day_of_week, we also create a vector.
+
+```{r, message=FALSE}
+all_trips_v2 <- all_trips[!(all_trips$start_station_name == "HQ QR" | all_trips$trip_duration_min<0),]
+days <- c("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+all_trips_v2$day_of_week <- factor(all_trips_v2$day_of_week, levels = days)
+```
+
+
+## Analyse
+
+Lets check min, max, mean and median of trip duration.
+
+```{r}
+summary(all_trips_v2$trip_duration_min)
+```
+
+We create a new dataframe to use on graphs.
+
+```{r, message=FALSE}
+mean_trip_group <- all_trips_v2 %>%
+  group_by(member_casual) %>%
+  summarise(
+    mean_duration = mean(trip_duration_min),
+    median_duration = median(trip_duration_min)
+  )
+```
+
+Average and Median trip duration compared in bar-chart. Causal users are
+more likely to go for long bike trips.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(mean_trip_group, aes(x = member_casual, y = mean_duration, fill = member_casual)) +
+  geom_bar(stat = "identity", alpha = 0.6) +           # bar = mean
+  geom_point(aes(y = median_duration), size = 4, color = "red") +  # median nokta
+  geom_text(aes(y = median_duration, label = round(median_duration,1)), 
+            vjust = -0.5, color = "red") +           # median yazısı
+  labs(title = "Average and Median Trip Duration by Group",
+       x = "User Type",
+       y = "Duration (min)",
+       fill = "User Type") +
+  theme_minimal()
+
+```
+
+
+Comparison of usage frequency by day of the week. We see that there are
+more rentals on weekdays.
+
+```{r, echo=FALSE}
+ggplot(all_trips_v2, aes(x=day_of_week, fill=day_of_week)) +
+  geom_bar() +
+  labs(x="Day of Week", y="Number of Trips", fill="Day") +
+  scale_y_continuous(labels = function(x) format(x, big.mark = ",", scientific = FALSE)) +
+  theme_minimal()+
+  labs(title = "Total Usage by Day of Week")
+```
+
+The same graph, separated by user type, reveals that casual users are
+more likely to rent bikes on weekends, whereas annual members tend to
+rent more during weekdays.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(all_trips_v2, aes(x=day_of_week, fill=day_of_week)) +
+  geom_bar() +
+  labs(x="Day of Week", y="Number of Trips", fill="Day") +
+  scale_y_continuous(labels = function(x) format(x, big.mark = ",", scientific = FALSE)) +
+  facet_wrap(~member_casual) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(title = "Total Usage by Day of Week", subtitle = "Separated by User Type")
+```
+
+Creating a new dataframe for time analysis.
+
+```{r}
+trips_count <- all_trips_v2 %>%
+  group_by(day_of_week, member_casual, time) %>%
+  summarise(n = n(), .groups="drop") %>%
+  arrange(day_of_week, member_casual, time)
+```
+
+Looking at the rental times, we can see two peak periods corresponding
+to commuting hours.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(trips_count, aes(x = time, y = n)) +
+  geom_smooth(se = FALSE, color = "steelblue", span = 0.3) +  # smooth curve
+  geom_point(alpha = 0.2, size = 0.5) +  # opsiyonel: noktaları göster
+  scale_x_datetime(date_labels = "%H:%M", date_breaks = "2 hour") +
+  theme_minimal() +
+  labs(x = "Time of Day",
+       y = "Number of Trips",
+       title = "Bike Rentals by Time of Day")
+```
+
+It appears that users rent bikes primarily for commuting on weekdays, as
+the weekend graph shows no peak periods.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(trips_count, aes(x=time, y=n, color=day_of_week)) +
+  geom_line() +
+  geom_smooth(method="loess", span=0.2, se=FALSE) +
+  scale_x_datetime(date_labels="%H:%M") +
+  theme_minimal() +
+  labs(x="Time",
+       y="Trip Count",
+       color="Day",
+       title = "Bike Rentals by Time of Day",
+       subtitle = "Separated by Day of Week")+
+  facet_wrap(~day_of_week)
+```
+
+To get a better understanding, we look at the same graph by user type.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+ggplot(trips_count, aes(x=time, y=n, color=member_casual)) +
+  geom_line() +
+  geom_smooth(method="loess", span=0.2, se=FALSE) +
+  scale_x_datetime(date_labels="%H:%M") +
+  facet_wrap(~day_of_week) +
+  theme_minimal() +
+  labs(x="Time",
+       y="Trip Count",
+       color="User Type",
+       title = "Bike Rentals by Time of Day",
+       subtitle = "Separated by Day of Week and User Type")
+```
+
+## Conclusion
+
+\*Casual users are more active on weekends, while annual members
+predominantly rent bikes on weekdays, indicating commuting vs. leisure
+usage patterns.
+
+\*Peak rental hours on weekdays correspond to typical commuting times
+(morning and evening), whereas weekends show a flatter distribution.
+
+\*Average trip duration is longer for casual users, suggesting leisure
+trips are generally longer than commuting trips.
+
+\*Insights from this analysis can help Cyclistic optimize bike
+availability, maintenance schedules, and marketing strategies for
+different user types.
